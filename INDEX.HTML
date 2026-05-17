@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Refraction: Light Weaver</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;500;700&display=swap');
+        
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0a0e17; /* Matte Navy */
+            font-family: 'Inter', sans-serif;
+            touch-action: none;
+        }
+
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            pointer-events: none;
+            padding: 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            color: rgba(255, 255, 255, 0.8);
+            text-transform: uppercase;
+            letter-spacing: 0.2em;
+            font-weight: 300;
+        }
+
+        .level-card {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 1rem 1.5rem;
+            border-radius: 4px;
+        }
+
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(10, 14, 23, 0.9);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 3rem;
+            text-align: center;
+            border-radius: 8px;
+            display: none;
+        }
+
+        .btn {
+            pointer-events: auto;
+            margin-top: 1.5rem;
+            padding: 0.75rem 2rem;
+            border: 1px solid white;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            background: transparent;
+        }
+
+        .btn:hover {
+            background: white;
+            color: #0a0e17;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-overlay">
+        <div class="level-card">
+            <div class="text-xs opacity-50">Sector</div>
+            <div id="levelDisplay" class="text-2xl font-medium">01</div>
+        </div>
+        <div class="level-card text-right">
+            <div class="text-xs opacity-50">Energy Bursts</div>
+            <div id="movesDisplay" class="text-2xl font-medium">0</div>
+        </div>
+    </div>
+
+    <div id="gameOverScreen" class="game-over text-white">
+        <h2 class="text-3xl font-light mb-2">SEQUENCE COMPLETE</h2>
+        <p class="opacity-60 mb-6">The Core has been synchronized.</p>
+        <button class="btn" onclick="resetGame()">Re-Initialize</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const movesDisplay = document.getElementById('movesDisplay');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+
+        // Game Configuration
+        let width, height;
+        let level = 1;
+        let moves = 0;
+        let isFiring = false;
+        let laserPath = [];
+        let particles = [];
+        let shakeAmount = 0;
+        let currentBeamColor = '#ffffff';
+        let mousePos = { x: 0, y: 0 };
+
+        const COLORS = {
+            red: '#ff4d4d',
+            blue: '#4d94ff',
+            yellow: '#ffdb4d',
+            white: '#ffffff',
+            navy: '#0a0e17'
+        };
+
+        // Entities
+        let mirrors = [];
+        let prisms = [];
+        let shields = [];
+        let core = { x: 0, y: 0, radius: 30, rotation: 0 };
+        let emitter = { x: 0, y: 0 };
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = (Math.random() - 0.5) * 8;
+                this.alpha = 1;
+                this.size = Math.random() * 3 + 1;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= 0.02;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function init() {
+            resize();
+            setupLevel();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width * window.devicePixelRatio;
+            canvas.height = height * window.devicePixelRatio;
+            canvas.style.width = width + 'px';
+            canvas.style.height = height + 'px';
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+            
+            emitter.x = width / 2;
+            emitter.y = height - 60;
+            core.x = width / 2;
+            core.y = 150;
+        }
+
+        function setupLevel() {
+            mirrors = [];
+            prisms = [];
+            shields = [];
+            moves = 0;
+            movesDisplay.innerText = moves;
+            levelDisplay.innerText = level.toString().padStart(2, '0');
+
+            // Add basic mirrors based on level complexity
+            const mirrorCount = Math.min(2 + level, 6);
+            for(let i = 0; i < mirrorCount; i++) {
+                mirrors.push({
+                    x: Math.random() * (width - 200) + 100,
+                    y: Math.random() * (height - 400) + 250,
+                    width: 80,
+                    height: 10,
+                    angle: Math.random() * Math.PI
+                });
+            }
+
+            // Prisms - needed to change beam color
+            const prismColors = ['red', 'blue', 'yellow'];
+            const activeColors = prismColors.slice(0, Math.min(level, 3));
+            activeColors.forEach((color, i) => {
+                prisms.push({
+                    x: (width / (activeColors.length + 1)) * (i + 1),
+                    y: height * 0.5,
+                    radius: 25,
+                    color: COLORS[color],
+                    colorName: color
+                });
+                
+                // Matching shield
+                shields.push({
+                    color: COLORS[color],
+                    colorName: color,
+                    angleStart: (i * (Math.PI * 2 / activeColors.length)),
+                    thickness: 15,
+                    gap: 0.8
+                });
+            });
+        }
+
+        function getReflectedVector(incoming, normal) {
+            const dot = incoming.x * normal.x + incoming.y * normal.y;
+            return {
+                x: incoming.x - 2 * dot * normal.x,
+                y: incoming.y - 2 * dot * normal.y
+            };
+        }
+
+        function castRay(startX, startY, dirX, dirY) {
+            let rayX = startX;
+            let rayY = startY;
+            let dx = dirX;
+            let dy = dirY;
+            let points = [{ x: startX, y: startY }];
+            let color = COLORS.white;
+            let hitType = null;
+
+            for (let bounce = 0; bounce < 10; bounce++) {
+                let closestDist = Infinity;
+                let hitPoint = null;
+                let hitNormal = null;
+                let newColor = color;
+                let currentHitType = null;
+
+                // Wall collisions
+                const walls = [
+                    { n: { x: 1, y: 0 }, p: { x: 0, y: 0 } },      // Left
+                    { n: { x: -1, y: 0 }, p: { x: width, y: 0 } },  // Right
+                    { n: { x: 0, y: 1 }, p: { x: 0, y: 0 } },      // Top
+                    { n: { x: 0, y: -1 }, p: { x: 0, y: height } } // Bottom
+                ];
+
+                walls.forEach(wall => {
+                    const denom = dx * wall.n.x + dy * wall.n.y;
+                    if (denom < 0) {
+                        const t = ((wall.p.x - rayX) * wall.n.x + (wall.p.y - rayY) * wall.n.y) / denom;
+                        if (t > 0.1 && t < closestDist) {
+                            closestDist = t;
+                            hitPoint = { x: rayX + dx * t, y: rayY + dy * t };
+                            hitNormal = wall.n;
+                            currentHitType = 'wall';
+                        }
+                    }
+                });
+
+                // Mirror collisions
+                mirrors.forEach(m => {
+                    const nx = Math.cos(m.angle - Math.PI/2);
+                    const ny = Math.sin(m.angle - Math.PI/2);
+                    const denom = dx * nx + dy * ny;
+                    
+                    if (Math.abs(denom) > 0.001) {
+                        const t = ((m.x - rayX) * nx + (m.y - rayY) * ny) / denom;
+                        if (t > 0.1 && t < closestDist) {
+                            const px = rayX + dx * t;
+                            const py = rayY + dy * t;
+                            // Check if within mirror bounds
+                            const localX = (px - m.x) * Math.cos(-m.angle) - (py - m.y) * Math.sin(-m.angle);
+                            if (Math.abs(localX) < m.width / 2) {
+                                closestDist = t;
+                                hitPoint = { x: px, y: py };
+                                hitNormal = { x: nx, y: ny };
+                                if (denom > 0) { // Backside hit
+                                    hitNormal.x *= -1;
+                                    hitNormal.y *= -1;
+                                }
+                                currentHitType = 'mirror';
+                            }
+                        }
+                    }
+                });
+
+                // Prism collisions (Circle) - Changes color, no bounce
+                prisms.forEach(p => {
+                    const vx = rayX - p.x;
+                    const vy = rayY - p.y;
+                    const b = 2 * (dx * vx + dy * vy);
+                    const c = vx * vx + vy * vy - p.radius * p.radius;
+                    const disc = b * b - 4 * c;
+                    if (disc > 0) {
+                        const t = (-b - Math.sqrt(disc)) / 2;
+                        if (t > 0.1 && t < closestDist) {
+                            closestDist = t;
+                            hitPoint = { x: rayX + dx * t, y: rayY + dy * t };
+                            newColor = p.color;
+                            currentHitType = 'prism';
+                        }
+                    }
+                });
+
+                // Shield and Core collisions
+                const distToCore = Math.sqrt((rayX - core.x)*2 + (rayY - core.y)*2);
+                const coreHitT = (core.radius + 10 - distToCore); // Simplified proximity
+                
+                // Detailed Core Check
+                const vxC = rayX - core.x;
+                const vyC = rayY - core.y;
+                const bC = 2 * (dx * vxC + dy * vyC);
+                const cC = vxC * vxC + vyC * vyC - (core.radius + 20) * (core.radius + 20);
+                const discC = bC * bC - 4 * cC;
+                if (discC > 0) {
+                    const t = (-bC - Math.sqrt(discC)) / 2;
+                    if (t > 0.1 && t < closestDist) {
+                        const px = rayX + dx * t;
+                        const py = rayY + dy * t;
+                        const angle = Math.atan2(py - core.y, px - core.x);
+                        
+                        // Check if hitting a shield
+                        let hitShield = false;
+                        shields.forEach(s => {
+                            let normalizedAngle = (angle - core.rotation) % (Math.PI * 2);
+                            if (normalizedAngle < 0) normalizedAngle += Math.PI * 2;
+                            const sStart = s.angleStart % (Math.PI * 2);
+                            const sEnd = (s.angleStart + s.gap) % (Math.PI * 2);
+                            
+                            const inRange = sStart < sEnd 
+                                ? (normalizedAngle >= sStart && normalizedAngle <= sEnd)
+                                : (normalizedAngle >= sStart || normalizedAngle <= sEnd);
+
+                            if (inRange) {
+                                closestDist = t;
+                                hitPoint = { x: px, y: py };
+                                hitNormal = { x: (px-core.x)/20, y: (py-core.y)/20 };
+                                currentHitType = 'shield';
+                                hitType = { type: 'shield', color: s.colorName };
+                                hitShield = true;
+                            }
+                        });
+
+                        if (!hitShield) {
+                            // Check hit on inner core
+                            const innerC = vxC * vxC + vyC * vyC - core.radius * core.radius;
+                            const innerDisc = bC * bC - 4 * innerC;
+                            if (innerDisc > 0) {
+                                const tInner = (-bC - Math.sqrt(innerDisc)) / 2;
+                                if (tInner > 0.1 && tInner < closestDist) {
+                                    closestDist = tInner;
+                                    hitPoint = { x: rayX + dx * tInner, y: rayY + dy * tInner };
+                                    currentHitType = 'core';
+                                    hitType = { type: 'core' };
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (hitPoint) {
+                    points.push(hitPoint);
+                    color = newColor;
+                    if (currentHitType === 'mirror' || currentHitType === 'wall' || currentHitType === 'shield') {
+                        const reflected = getReflectedVector({ x: dx, y: dy }, hitNormal);
+                        dx = reflected.x;
+                        dy = reflected.y;
+                        rayX = hitPoint.x;
+                        rayY = hitPoint.y;
+                        if (currentHitType === 'shield' || currentHitType === 'core') break;
+                    } else if (currentHitType === 'prism') {
+                        // Pass through prism
+                        rayX = hitPoint.x + dx * 2;
+                        rayY = hitPoint.y + dy * 2;
+                    } else {
+                        break;
+                    }
+                } else {
+                    points.push({ x: rayX + dx * 1000, y: rayY + dy * 1000 });
+                    break;
+                }
+                
+                if (currentHitType === 'core') break;
+            }
+
+            return { points, color, hitType };
+        }
+
+        function drawEmitter() {
+            ctx.save();
+            ctx.translate(emitter.x, emitter.y);
+            const angle = Math.atan2(mousePos.y - emitter.y, mousePos.x - emitter.x);
+            ctx.rotate(angle);
+            
+            // Minimalist gun
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-10, -5, 20, 10);
+            ctx.strokeRect(10, -2, 15, 4);
+            
+            ctx.restore();
+        }
+
+        function drawMirrors() {
+            mirrors.forEach(m => {
+                ctx.save();
+                ctx.translate(m.x, m.y);
+                ctx.rotate(m.angle);
+                
+                // Shadow for depth
+                ctx.shadowColor = 'rgba(255,255,255,0.2)';
+                ctx.shadowBlur = 10;
+                
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(-m.width/2, -m.height/2, m.width, m.height);
+                
+                // Tech detail lines
+                ctx.strokeStyle = '#0a0e17';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(-m.width/2 + 5, 0);
+                ctx.lineTo(m.width/2 - 5, 0);
+                ctx.stroke();
+                
+                ctx.restore();
+            });
+        }
+
+        function drawPrisms() {
+            prisms.forEach(p => {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                
+                // Outer Glow
+                ctx.shadowColor = p.color;
+                ctx.shadowBlur = 15;
+                ctx.strokeStyle = p.color;
+                ctx.lineWidth = 2;
+                
+                // Hexagon shape
+                ctx.beginPath();
+                for (let i = 0; i < 6; i++) {
+                    const angle = (i / 6) * Math.PI * 2;
+                    const x = Math.cos(angle) * p.radius;
+                    const y = Math.sin(angle) * p.radius;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+                ctx.stroke();
+                
+                // Internal facets
+                ctx.globalAlpha = 0.2;
+                ctx.fillStyle = p.color;
+                ctx.fill();
+                ctx.restore();
+            });
+        }
+
+        function drawCore() {
+            ctx.save();
+            ctx.translate(core.x, core.y);
+            
+            // Core Glow
+            const pulse = 10 + Math.sin(Date.now() / 200) * 5;
+            ctx.shadowColor = 'white';
+            ctx.shadowBlur = pulse;
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(0, 0, core.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Rotating Shields
+            core.rotation += 0.01;
+            shields.forEach(s => {
+                ctx.save();
+                ctx.rotate(core.rotation);
+                ctx.strokeStyle = s.color;
+                ctx.lineWidth = s.thickness;
+                ctx.shadowColor = s.color;
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.arc(0, 0, core.radius + 20, s.angleStart, s.angleStart + s.gap);
+                ctx.stroke();
+                ctx.restore();
+            });
+            
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, width, height);
+            
+            // Screen shake
+            if (shakeAmount > 0) {
+                ctx.save();
+                ctx.translate((Math.random()-0.5)*shakeAmount, (Math.random()-0.5)*shakeAmount);
+                shakeAmount *= 0.9;
+            }
+
+            // Aiming logic
+            const angle = Math.atan2(mousePos.y - emitter.y, mousePos.x - emitter.x);
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle);
+            const result = castRay(emitter.x, emitter.y, dx, dy);
+
+            // Draw ghost path (very faint)
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.beginPath();
+            ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+            ctx.lineWidth = 1;
+            result.points.forEach((p, i) => {
+                if (i === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+
+            if (isFiring) {
+                // Draw Active Beam
+                ctx.shadowColor = result.color;
+                ctx.shadowBlur = 20;
+                ctx.strokeStyle = result.color;
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                result.points.forEach((p, i) => {
+                    if (i === 0) ctx.moveTo(p.x, p.y);
+                    else ctx.lineTo(p.x, p.y);
+                });
+                ctx.stroke();
+
+                // Inner white core of beam
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // Handle Hit Logic
+                if (result.hitType) {
+                    if (result.hitType.type === 'core') {
+                        handleCoreHit();
+                        isFiring = false;
+                    } else if (result.hitType.type === 'shield') {
+                        if (result.colorName === result.hitType.color || (result.color === result.hitType.color)) {
+                            // Correct color logic - the beam is now that color
+                            // In this design, hitting the core is the goal, shields just block
+                            // If beam color matches shield color, the shield "phases" (passes through)
+                            // But per prompt: "To break a Crystal Shield, beam must pass through prism of same color"
+                            handleShieldShatter(result.hitType.color);
+                        } else {
+                            // Bounce back/Flash
+                            shakeAmount = 10;
+                        }
+                    }
+                }
+            }
+
+            // Particles
+            particles = particles.filter(p => p.alpha > 0);
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+
+            ctx.globalCompositeOperation = 'source-over';
+            drawEmitter();
+            drawMirrors();
+            drawPrisms();
+            drawCore();
+
+            if (shakeAmount > 0) ctx.restore();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function handleCoreHit() {
+            // Success!
+            shakeAmount = 25;
+            for(let i=0; i<50; i++) particles.push(new Particle(core.x, core.y, 'white'));
+            
+            setTimeout(() => {
+                level++;
+                if (level > 10) {
+                    gameOverScreen.style.display = 'block';
+                } else {
+                    setupLevel();
+                }
+            }, 1000);
+        }
+
+        function handleShieldShatter(colorName) {
+            // Find and remove shield
+            const idx = shields.findIndex(s => s.colorName === colorName);
+            if (idx > -1) {
+                const s = shields[idx];
+                // Shatter effect
+                for(let i=0; i<20; i++) {
+                    particles.push(new Particle(core.x, core.y - 20, s.color));
+                }
+                shields.splice(idx, 1);
+                shakeAmount = 5;
+            }
+        }
+
+        function resetGame() {
+            level = 1;
+            gameOverScreen.style.display = 'none';
+            setupLevel();
+        }
+
+        // Input Handling
+        window.addEventListener('mousemove', (e) => {
+            mousePos.x = e.clientX;
+            mousePos.y = e.clientY;
+        });
+
+        window.addEventListener('mousedown', () => {
+            isFiring = true;
+            moves++;
+            movesDisplay.innerText = moves;
+        });
+
+        window.addEventListener('mouseup', () => {
+            isFiring = false;
+        });
+
+        // Touch support
+        window.addEventListener('touchstart', (e) => {
+            mousePos.x = e.touches[0].clientX;
+            mousePos.y = e.touches[0].clientY;
+            isFiring = true;
+            moves++;
+            movesDisplay.innerText = moves;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            mousePos.x = e.touches[0].clientX;
+            mousePos.y = e.touches[0].clientY;
+            e.preventDefault();
+        }, { passive: false });
+
+        window.addEventListener('touchend', () => {
+            isFiring = false;
+        });
+
+        window.addEventListener('resize', resize);
+
+        // Start
+        init();
+
+    </script>
+</body>
+</html>
